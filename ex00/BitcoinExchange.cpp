@@ -4,7 +4,7 @@
 #include <stdexcept>
 #include <sstream>
 #include <cstdlib>
-
+#include <iomanip>
 
 BitcoinExchange::BitcoinExchange(const std::string& filename)
 :   _dbFilename(DB),
@@ -90,7 +90,7 @@ void validateDate(const std::string& date, long* ldate, const std::string& buffe
     {
         ldate[0] = lyear;
         ldate[1] = lmonth;
-        ldate[0] = lday;
+        ldate[2] = lday;
     }
 }
 
@@ -104,7 +104,7 @@ float validateValue(const std::string& value, const std::string& buffer, bool mo
     if (end == value.c_str() || *end != '\0')
         throw std::runtime_error("Error: bad input" + addition + " => " + buffer);
     
-    if (dval > std::numeric_limits<float>::max() || dval < -std::numeric_limits<float>::max())
+    if (dval > MAX_VALUE && mode == INPUT)
         throw std::runtime_error("Error: too large number" + addition + ".");
 
     if (dval < 0)
@@ -119,31 +119,31 @@ void BitcoinExchange::processInput(void)
     size_t count = 0;
     while (std::getline(_inputFile, buffer))
     {
-        if (!count && buffer != "date | value")
-            throw std::runtime_error("Error: header line absent");
-        
-        else if (count)
+        try
         {
-            try
+            if (!count && buffer != "date | value")
+                throw std::runtime_error("Error: header line absent");
+            
+            else if (count)
             {
                 std::string::size_type pos;
                 pos = buffer.find(" | ");
                 if (pos == std::string::npos)
                     throw std::runtime_error("Error: bad input => " + buffer);
                 
-                std::string date = buffer.substr(0, pos); std::cout << "date: " << date << "\n";
-                long ldate[3];
+                std::string date = buffer.substr(0, pos); //std::cout << "date: " << date << "\n";
+                long ldate[3] = {0, 0, 0};
                 validateDate(date, ldate, buffer);
 
-                std::string value = buffer.substr(pos + 3); std::cout << "value: " << value << "\n";
+                std::string value = buffer.substr(pos + 3); //std::cout << "value: " << value << "\n";
                 float fval = validateValue(value, buffer);
 
                 calcOutput(date, ldate, fval);
             }
-            catch(const std::exception& e)
-            {
-                std::cerr << e.what() << '\n';
-            }
+        }
+        catch(const std::exception& e)
+        {
+            std::cerr << e.what() << '\n';
         }
         count++;
     }
@@ -207,8 +207,11 @@ std::string convertDateToStr(const long& year, const long& month, const long& da
 {
     std::ostringstream stream;
 
-    stream << year << "-" << month << "-" << day;
-    std::cout << stream.str();
+    std::string zeroM = (month / 10 == 0 ? "0" : "");
+    std::string zeroD = (day / 10 == 0 ? "0" : "");
+
+    stream << year << "-" << zeroM << month << "-" << zeroD << day;
+    //std::cout << stream.str();
     return stream.str();
 }
 
@@ -246,6 +249,20 @@ float getPrevRate(long* ldate, const std::map<std::string, float>& db)
     return findPrevDateRate(ldate, db);
 }
 
+std::string formatNumber(float number)
+{
+    std::ostringstream out;
+    out << std::fixed << std::setprecision(2) << number;
+
+    std::string text = out.str();
+    while (!text.empty() && text[text.size() - 1] == '0')
+        text.erase(text.size() - 1);
+    if (!text.empty() && text[text.size() - 1] == '.')
+        text.erase(text.size() - 1);
+
+    return text;
+}
+
 void BitcoinExchange::calcOutput(const std::string& date, long* ldate, float value)
 {
     float rate;
@@ -262,7 +279,7 @@ void BitcoinExchange::calcOutput(const std::string& date, long* ldate, float val
     
     result = value * rate;
     
-    std::cout << date << " => " << rate << " = " << result << "\n";
+    std::cout << date << " => " << value << " = " << formatNumber(result) << "\n";
 }
 
 void BitcoinExchange::saveDB()
@@ -274,38 +291,40 @@ void BitcoinExchange::saveDB()
     while (std::getline(_dbFile, buffer))
     {
         if (!count && buffer != "date,exchange_rate")
-            throw std::runtime_error("Error: header line absent");
+            throw std::runtime_error("Error: header line absent in database");
         
         else if (count)
         {
-            try
-            {
-                std::string::size_type pos;
-                pos = buffer.find(',');
-                if (pos == std::string::npos)
-                    throw std::runtime_error("Error: database corrupted");
-                
-                std::string date = buffer.substr(0, pos);
-                long ldate[3];
-                validateDate(date, ldate, buffer, DATABASE);
+            std::string::size_type pos;
+            pos = buffer.find(',');
+            if (pos == std::string::npos)
+                throw std::runtime_error("Error: database corrupted");
+            
+            std::string date = buffer.substr(0, pos);
+            long ldate[3];
+            validateDate(date, ldate, buffer, DATABASE);
 
-                std::string value = buffer.substr(pos + 1);
-                float fval = validateValue(value, buffer, DATABASE);
+            std::string value = buffer.substr(pos + 1);
+            float fval = validateValue(value, buffer, DATABASE);
 
-                _ratesDB[date] = fval;
-            }
-            catch(const std::exception& e)
-            {
-                std::cerr << e.what() << '\n';
-            }
+            _ratesDB[date] = fval;
         }
         count++;
     }
+    if (count < 2)
+        throw std::runtime_error("Error: database is empty");
 }
 
 void BitcoinExchange::run()
 {
-    saveDB();
-    openIFile(_inputFile, _inputFilename);
-    processInput();
+    try
+    {
+        saveDB();
+        openIFile(_inputFile, _inputFilename);
+        processInput();
+    }
+    catch(const std::exception& e)
+    {
+        std::cerr << e.what() << '\n';
+    }
 }

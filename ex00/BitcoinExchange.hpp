@@ -5,6 +5,7 @@
 #include <fstream>
 
 #define DB "data.csv"
+#define MAX_VALUE 1000
 
 class BitcoinExchange {
     public:
