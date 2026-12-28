@@ -3,16 +3,18 @@
 #include <limits>
 #include <stdexcept>
 #include <sstream>
+#include <cstdlib>
 
 
 BitcoinExchange::BitcoinExchange(const std::string& filename)
-:   _inputFilename(filename) 
+:   _dbFilename(DB),
+    _inputFilename(filename)
 {}
 
 BitcoinExchange::BitcoinExchange(const BitcoinExchange& source)
-:   _inputFilename(source._inputFilename),
-    _ratesDB(source._ratesDB),
-    _input(source._input)
+:   _ratesDB(source._ratesDB),
+    _dbFilename(source._dbFilename),
+    _inputFilename(source._inputFilename)
 {}
 
 BitcoinExchange& BitcoinExchange::operator=(const BitcoinExchange& source)
@@ -22,18 +24,18 @@ BitcoinExchange& BitcoinExchange::operator=(const BitcoinExchange& source)
 
     _inputFilename = source._inputFilename;
     _ratesDB = source._ratesDB;
-    _input = source._input;
+    _dbFilename = source._dbFilename;
     return *this;
 }
 
 BitcoinExchange::~BitcoinExchange()
 {}
 
-void BitcoinExchange::openIFile(void)
+void BitcoinExchange::openIFile(std::ifstream& file, const std::string& name)
 {
-    _inputFile.open(_inputFilename.c_str());
+    file.open(name.c_str());
     
-    if (!_inputFile.is_open())
+    if (!file.is_open())
         throw std::runtime_error("Error: could not open file.");
 }
 
@@ -51,29 +53,38 @@ bool validateDay(long lday, long lmonth, long lyear)
     return true;
 }
 
-void validateDate(const std::string& date, long* ldate, const std::string& buffer)
+enum mode
 {
+    INPUT,
+    DATABASE
+};
+
+void validateDate(const std::string& date, long* ldate, const std::string& buffer, bool mode = INPUT)
+{
+    std::string addition;
+    addition = (mode == DATABASE ? "in database " : "");
+    
     if (date.size() != 10)
-        throw std::runtime_error("Error: bad input => " + buffer);
+        throw std::runtime_error("Error: bad input " + addition + "=> " + buffer);
     
     if (date[4] != '-' || date[7] != '-')
-        throw std::runtime_error("Error: bad input => " + buffer);
+        throw std::runtime_error("Error: bad input " + addition + "=> " + buffer);
     
     std::string year = date.substr(0, 4);
     char* end;
     long lyear = std::strtol(year.c_str(), &end, 10);
     if (lyear <= 0 || *end != '\0')
-        throw std::runtime_error("Error: bad input => " + buffer);
+        throw std::runtime_error("Error: bad input " + addition + "=> " + buffer);
     
     std::string month = date.substr(5, 2);
     long lmonth = std::strtol(month.c_str(), &end, 10);
     if (!(lmonth && !*end) || !(lmonth >= 1 && lmonth <= 12))
-        throw std::runtime_error("Error: bad input => " + buffer);
+        throw std::runtime_error("Error: bad input " + addition + "=> " + buffer);
 
     std::string day = date.substr(8, 2);
     long lday = std::strtol(day.c_str(), &end, 10);
     if (!(lday && !*end) || !(lday >= 1 && lday <= 31) || !validateDay(lday, lmonth, lyear))
-        throw std::runtime_error("Error: bad input => " + buffer);
+        throw std::runtime_error("Error: bad input " + addition + "=> " + buffer);
     
     if (ldate)
     {
@@ -83,23 +94,26 @@ void validateDate(const std::string& date, long* ldate, const std::string& buffe
     }
 }
 
-float validateValue(const std::string& value, const std::string& buffer)
+float validateValue(const std::string& value, const std::string& buffer, bool mode = INPUT)
 {
+    std::string addition;
+    addition = (mode == DATABASE ? " in database" : "");
+    
     char* end;
     double dval = std::strtod(value.c_str(), &end);
     if (end == value.c_str() || *end != '\0')
-        throw std::runtime_error("Error: bad input => " + buffer);
+        throw std::runtime_error("Error: bad input" + addition + " => " + buffer);
     
     if (dval > std::numeric_limits<float>::max() || dval < -std::numeric_limits<float>::max())
-        throw std::runtime_error("Error: too large number.");
+        throw std::runtime_error("Error: too large number" + addition + ".");
 
     if (dval < 0)
-        throw std::runtime_error("Error: not a positive number.");
+        throw std::runtime_error("Error: not a positive number" + addition + ".");
     
     return static_cast<float>(dval);
 }
 
-bool BitcoinExchange::processInput(void)
+void BitcoinExchange::processInput(void)
 {
     std::string buffer;
     size_t count = 0;
@@ -131,7 +145,6 @@ bool BitcoinExchange::processInput(void)
                 std::cerr << e.what() << '\n';
             }
         }
-
         count++;
     }
 }
@@ -239,15 +252,60 @@ void BitcoinExchange::calcOutput(const std::string& date, long* ldate, float val
     float result;
     
     std::map<std::string, float>::const_iterator str_float = _ratesDB.find(date);
-    if (str_float == _ratesDB.end())
-        rate = getPrevRate(ldate, _ratesDB);
-    else
+    if (str_float != _ratesDB.end())
         rate = str_float->second;
+    else
+        rate = getPrevRate(ldate, _ratesDB);
     
-    if (rate <= std::numeric_limits<float>::max() / value)
+    if (rate && value > std::numeric_limits<float>::max() / rate)
         throw std::runtime_error("Error: too large number");
     
     result = value * rate;
     
     std::cout << date << " => " << rate << " = " << result << "\n";
+}
+
+void BitcoinExchange::saveDB()
+{
+    openIFile(_dbFile, _dbFilename);
+
+    std::string buffer;
+    size_t count = 0;
+    while (std::getline(_dbFile, buffer))
+    {
+        if (!count && buffer != "date,exchange_rate")
+            throw std::runtime_error("Error: header line absent");
+        
+        else if (count)
+        {
+            try
+            {
+                std::string::size_type pos;
+                pos = buffer.find(',');
+                if (pos == std::string::npos)
+                    throw std::runtime_error("Error: database corrupted");
+                
+                std::string date = buffer.substr(0, pos);
+                long ldate[3];
+                validateDate(date, ldate, buffer, DATABASE);
+
+                std::string value = buffer.substr(pos + 1);
+                float fval = validateValue(value, buffer, DATABASE);
+
+                _ratesDB[date] = fval;
+            }
+            catch(const std::exception& e)
+            {
+                std::cerr << e.what() << '\n';
+            }
+        }
+        count++;
+    }
+}
+
+void BitcoinExchange::run()
+{
+    saveDB();
+    openIFile(_inputFile, _inputFilename);
+    processInput();
 }

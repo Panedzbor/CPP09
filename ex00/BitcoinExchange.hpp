@@ -4,7 +4,7 @@
 #include <string>
 #include <fstream>
 
-#define DB data.csv
+#define DB "data.csv"
 
 class BitcoinExchange {
     public:
@@ -13,14 +13,17 @@ class BitcoinExchange {
         BitcoinExchange& operator=(const BitcoinExchange& source);
         ~BitcoinExchange();
 
-        void openIFile(void);
-        bool processInput(void);
-        bool saveDB(void);
-        void calcOutput(const std::string& date, long* ldate, float value);
+        void run();
 
     private:
+        void openIFile(std::ifstream& file, const std::string& name);
+        void saveDB(void);
+        void processInput(void);
+        void calcOutput(const std::string& date, long* ldate, float value);
+    
         std::map<std::string, float> _ratesDB;
-        std::map<std::string, float> _input;
+        std::string _dbFilename;
+        std::ifstream _dbFile;
         std::string _inputFilename;
         std::ifstream _inputFile;
 };
