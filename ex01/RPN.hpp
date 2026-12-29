@@ -2,6 +2,7 @@
 
 #include <string>
 #include <stack>
+#include <list>
 
 class RPN {
     public:
@@ -14,7 +15,7 @@ class RPN {
         
     private:
         std::string expression;
-        std::stack<int> pstack;
+        std::stack<int, std::list<int> > pstack;
 
         void calculateOperation(char operand);
 };
