@@ -5,7 +5,7 @@
 #include <deque>
 #include <utility>
 
-struct Element 
+struct Element
 {
     unsigned int number;
     std::deque<unsigned int> pair;
@@ -27,4 +27,6 @@ class PmergeMe {
         void parseAndValidate();
         void recordValue(const std::string& val);
         static std::deque<Element> runSort(const std::deque<Element>& deqSequence);
+        static std::vector<Element> runSort(const std::vector<Element>& vecSequence);
+        void printResult(const std::deque<Element>& result, double dequeUs, double vectorUs);
 };
